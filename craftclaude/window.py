@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         box.set_visible_window(False)
         box.add(image)
         box.set_tooltip_text("Claude panel")
-        box.connect("button-release-event", lambda *a: (toggle(), True)[1])
+        box.connect("button-release-event", lambda *a: (clicked(), True)[1])
         btn.add(box)
         return btn
 
@@ -143,6 +143,13 @@ def main(argv: list[str] | None = None) -> int:
     def toggle():
         if st["win"].get_visible():
             hide()
+        else:
+            show()
+
+    def clicked():
+        if st["win"].get_visible():
+            hide()
+            st["docker"].focus_app()   # the click focused the button; hand it back
         else:
             show()
 

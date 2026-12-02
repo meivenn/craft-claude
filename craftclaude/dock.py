@@ -111,11 +111,16 @@ def register_rule(width: int) -> None:
 
 
 def register_button_rule(size: int) -> None:
-    """The floating button: no border, shadow, blur, animation or keyboard focus.
+    """The floating button: no border, shadow, blur or animation. It must not be
+    no_focus: Hyprland leaves no_focus windows out when it looks for the window
+    under the pointer, so clicks would go through to the app. no_follow_mouse
+    instead keeps it from taking focus when the pointer only passes over it.
+    The handle is kept in a Lua global so a re-register replaces the old rule.
     Registered after the panel's rule so its size wins."""
-    _eval('hl.window_rule({ name = "craft-claude-button", '
+    _eval('if _G.craft_claude_button_rule then _G.craft_claude_button_rule:set_enabled(false) end; '
+          '_G.craft_claude_button_rule = hl.window_rule({ name = "craft-claude-button", '
           f'match = {{ class = "^(craft-claude)$", title = "^({BUTTON_TITLE})$" }}, '
-          f'float = true, size = "{int(size)} {int(size)}", no_focus = true, border_size = 0, '
+          f'float = true, size = "{int(size)} {int(size)}", no_follow_mouse = true, border_size = 0, '
           'no_shadow = true, no_blur = true, rounding = 0, decorate = false, no_anim = true })')
 
 
@@ -218,6 +223,12 @@ class Docker:
         mine = [c for c in clients if c.get("pid") == self.pid and c.get("class") == PANEL_CLASS
                 and c.get("title") != BUTTON_TITLE]
         return mine[0] if mine else None
+
+    def focus_app(self) -> None:
+        """Give focus back to the craft app (after a click on the button hid the panel)."""
+        target = apps.focused_craft(self.clients())
+        if target:
+            dispatch(f"hl.dsp.focus({{ window = {win(target['address'])} }})")
 
     def button_client(self, clients: list) -> dict | None:
         mine = [c for c in clients if c.get("pid") == self.pid and c.get("title") == BUTTON_TITLE]
