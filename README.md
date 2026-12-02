@@ -50,7 +50,9 @@ Needs Python 3 with PyGObject, GTK 3 and WebKit2GTK 4.1 (`python-gobject`,
 
 Start the apps from their menu entries in `~/.local/share/applications`: they open
 the control ports (DeckCraft 7990, WordCraft 7991, GridCraft 7992, PhotoCraft
-7993, LightCraft 7980), and without those Claude works headless.
+7993, LightCraft 7980), and without those Claude works headless. PhotoCraft's entry
+runs `~/.local/bin/photocraft-control`, which also sets up its control token (see
+Known limits).
 
 ### Keybinding (Hyprland Lua config)
 
@@ -117,11 +119,12 @@ The `window` keys are the same as in Claude for LibreOffice. The log is in
 
 ## Known limits
 
-- **PhotoCraft live:** its control bridge needs a token
-  (`--control-token-file`). `craft-mcp photocraft` doesn't pass one yet, so with
-  PhotoCraft open on port 7993 its MCP server exits, and the header reports that it
-  can't read the app. Until `craft-mcp` and the menu entry share a token file,
-  close PhotoCraft's control port (or start it without `--control`) to work headless.
+- **PhotoCraft live** needs a control token as well as the port. The menu entry starts
+  PhotoCraft through `~/.local/bin/photocraft-control`, which passes
+  `--control-token-file $XDG_RUNTIME_DIR/photocraft/control-7993.token`. PhotoCraft
+  creates that file, in a folder only you can read. `craft-mcp photocraft` passes the
+  same file to the bridge. A PhotoCraft started some other way (no token file) is
+  treated as headless, both by `craft-mcp` and by the panel's header.
 - Headless sessions work on their own copy of a file. Changes reach the open window
   only after Claude saves and you reopen the file.
 

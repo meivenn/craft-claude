@@ -362,7 +362,7 @@ def always_label(tool: str) -> str:
 # ---- status line while a tool runs
 
 _STATUS = [
-    (r"^(inspect|list|get|read|query|doc_info|doc_list|doc_inspect|session_list|text_(extract|find|word_count|styles|lines|paragraphs|fonts)|form_fields|bookmark_list|comment_list|object_list|ui_inspect|evaluate_formula|parity|jobs_list)",
+    (r"^(inspect|list|command_list|get|read|query|doc_info|doc_list|doc_inspect|session_list|text_(extract|find|word_count|styles|lines|paragraphs|fonts)|form_fields|bookmark_list|comment_list|object_list|ui_inspect|evaluate_formula|parity|jobs_list)",
      "Looking at the {noun}…"),
     (r"^(render|screenshot|ui_screenshot|page_render|doc_render_preview)", "Looking at the result…"),
     (r"^(add_slide)", "Adding a slide…"),

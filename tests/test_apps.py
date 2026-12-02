@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest import mock
 
@@ -38,10 +39,29 @@ class Apps(unittest.TestCase):
         d = apps.summarize("photocraft", {"active": 0, "documents": [{"index": 0, "name": "Cat", "width": 10, "height": 20}]})
         self.assertEqual((d["title"], d["line"]), ("Cat", "10 × 20 px"))
         self.assertEqual(apps.summarize("photocraft", {"active": None, "documents": []})["line"], "No image open")
+        bridge = {"tool": "Brush", "panels": {}, "document": {"layers": []},
+                  "session": {"active": 0, "documents": [{"index": 0, "name": "Cat", "width": 10, "height": 20}]}}
+        d = apps.summarize("photocraft", bridge)
+        self.assertEqual((d["title"], d["line"]), ("Cat", "10 × 20 px"))
+        self.assertEqual(set(d["raw"]), {"session", "document"})
         d = apps.summarize("lightcraft", {"library": {"sourceLabel": "All Photos", "selection": {"ids": [1, 2]}},
                                           "stats": {"photos": 40}})
         self.assertEqual(d["line"], "All Photos · 40 photos · 2 selected")
         self.assertEqual(apps.summarize("deckcraft", "not json")["title"], "")
+
+
+class Live(unittest.TestCase):
+    def test_photocraft_needs_its_token_file(self):
+        with mock.patch.object(apps, "port_open", lambda port: True), \
+                mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/nonexistent"}):
+            self.assertTrue(apps.is_live(apps.APPS["deckcraft"]))
+            self.assertFalse(apps.is_live(apps.APPS["photocraft"]))
+            self.assertEqual(apps.photocraft_token(), "/nonexistent/photocraft/control-7993.token")
+            with mock.patch.object(apps.os.path, "isfile", lambda p: p.endswith("control-7993.token")):
+                self.assertTrue(apps.is_live(apps.APPS["photocraft"]))
+        with mock.patch.object(apps, "port_open", lambda port: False):
+            self.assertFalse(apps.is_live(apps.APPS["deckcraft"]))
+            self.assertFalse(apps.is_live(apps.APPS["pdfcraft"]))
 
 
 class FakeClient:

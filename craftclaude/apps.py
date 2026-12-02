@@ -126,9 +126,20 @@ def port_open(port: int | None) -> bool:
         return False
 
 
+def photocraft_token(port: int = 7993) -> str:
+    """Where photocraft-control keeps PhotoCraft's control token (never read here)."""
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.path.join(run, "photocraft", f"control-{port}.token")
+
+
 def is_live(app: App) -> bool:
-    """The same test craft-mcp makes: is the app's control port open?"""
-    return port_open(app.port)
+    """The same test craft-mcp makes: is the app's control port open (and, for
+    PhotoCraft, is there a token file for its bridge)?"""
+    if not port_open(app.port):
+        return False
+    if app.key == "photocraft":
+        return os.path.isfile(photocraft_token(app.port))
+    return True
 
 
 # --------------------------------------------------------------------------
@@ -177,14 +188,19 @@ def summarize(app_key: str, data) -> dict:
                 "detail": f"sheet {sheet}, selection {sel}" if sheet else "", "dirty": data.get("dirty"),
                 "path": data.get("path")}
     if app_key == "photocraft":
+        raw = None
+        if isinstance(data.get("session"), dict):   # bridge mode: the whole UI state
+            raw = {"session": data["session"], "document": data.get("document")}
+            data = data["session"]
         docs = data.get("documents") or []
         act = data.get("active")
         d = next((x for x in docs if x.get("index") == act), None)
         if not d:
-            return {"title": "", "line": "No image open", "detail": ""}
+            return {"title": "", "line": "No image open", "detail": "", **({"raw": raw} if raw else {})}
         size = f"{d.get('width')} × {d.get('height')} px" if d.get("width") else ""
-        return {"title": d.get("name") or _base(d.get("path")), "line": size,
-                "detail": f"document index {act}, {size}", "dirty": d.get("dirty"), "path": d.get("path")}
+        out = {"title": d.get("name") or _base(d.get("path")), "line": size,
+               "detail": f"document index {act}, {size}", "dirty": d.get("dirty"), "path": d.get("path")}
+        return {**out, "raw": raw} if raw else out
     if app_key == "lightcraft":
         lib = data.get("library") or {}
         stats = data.get("stats") or {}
@@ -266,8 +282,8 @@ class Inspector:
             try:
                 with self.lock:
                     data = self._conn(app).client.call(app.inspect, timeout=4)
-                out.update(summarize(app.key, data))
                 out["raw"] = data
+                out.update(summarize(app.key, data))   # may narrow "raw" to the useful part
             except Exception as e:
                 out["error"] = str(e)
         # after an error, wait a while before starting the MCP server again
