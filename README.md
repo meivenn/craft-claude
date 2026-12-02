@@ -7,6 +7,14 @@ code (MIT): the same chat page, the three edit modes (Ask before edits / Edit
 automatically / Chat only), permission cards with Allow / Always allow / Deny, and
 streamed answers.
 
+> Unofficial community project. Not affiliated with or endorsed by Anthropic or
+> the makers of the ArtCraft apps.
+
+> **Not included:** the `craft-mcp` launcher (and `photocraft-control`) that the panel
+> runs from `~/.local/bin`. Without a `craft-mcp <app>` command that starts an app's
+> MCP server over stdio, the panel can chat but not read or edit documents. Set your
+> own with `mcp_command` (see Settings). Menu entries are also set up by hand.
+
 The craft apps have no plugin system, so the panel is its own window. A small round
 Claude button floats near the top-right corner of the craft window you're in; click
 it (or press the key below) to show or hide the panel, docked to the right of that
@@ -69,7 +77,8 @@ limits).
 
 ### Keybinding (Hyprland Lua config)
 
-This is in `~/.config/hypr/edit_here/source/keybinds.lua` (Ctrl + Alt + Space):
+Add this to your Hyprland Lua config (Ctrl + Alt + Space; the path assumes the
+repo is in `~/craft-claude`):
 
 ```lua
 hl.bind(
