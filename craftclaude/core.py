@@ -28,6 +28,7 @@ DEFAULTS: dict = {
     "button": True,                    # the floating button over the craft app
     "button_size": 34,
     "button_offset": [12, 40],         # from the app's top-right corner (right, down)
+    "history": True,                   # keep chats in ~/.local/share/craft-claude/history
 }
 
 

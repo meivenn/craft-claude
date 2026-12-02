@@ -93,11 +93,35 @@ def main(argv: list[str] | None = None) -> int:
             return False
         GLib.idle_add(run)
 
+    def apply_settings(cfg: dict):   # from the settings page (server thread)
+        def run():
+            want = bool(cfg.get("button", True))
+            size = int(cfg["button_size"])
+            old = st["button"]
+            if old is not None and (not want or st.get("button_size") != size):
+                old.destroy()
+                st["button"] = None
+            if want and st["button"] is None:
+                st["button"] = build_button(size)
+            st["button_size"] = size
+            d = st["docker"]
+            d.on_button = set_button if st["button"] is not None else None
+            d.button_shown = False          # shown again on the next dock
+            if st["button"] is not None:
+                register_button_rule(size)
+            if st["win"].get_visible():
+                register_rule(int(cfg["panel_width"]))
+            d._wake.set()
+            return False
+        GLib.idle_add(run)
+
     def build():
         server = st["server"] = ChatServer()
+        server.state.on_settings = apply_settings
         cfg = core.config()
         if cfg.get("button", True):
             st["button"] = build_button(int(cfg["button_size"]))
+        st["button_size"] = int(cfg["button_size"])
         docker = st["docker"] = Docker(os.getpid(), on_anchor=lambda c: setattr(server.state, "anchor", c),
                                        on_button=set_button if st["button"] is not None else None)
         win = Gtk.ApplicationWindow(application=app, title=look(cfg)["name"])

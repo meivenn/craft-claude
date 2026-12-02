@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from . import apps, core
+from . import apps, core, history, settings
 from .describe import always_label, describe_tool, describe_visual, status_label
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -129,6 +129,8 @@ class ChatState:
         self.inspector = inspector or apps.Inspector()
         self.run = run
         self.sessions: dict[str, str] = {}
+        self.chats: dict[str, str] = {}      # app -> history chat id of the conversation shown
+        self.on_settings: Callable[[dict], None] | None = None   # the window applies button changes
         self.procs: list = []
         self.busy = False
         self.lock = threading.Lock()
@@ -240,6 +242,25 @@ def make_handler(state: ChatState, token: str, port_box: dict):
             if url.path == "/logo":
                 w = core.config().get("window") or {}
                 return self._file(logo_path(w, q.get("state", [""])[0] == "thinking")[0])
+            if url.path.startswith("/api/settings") or url.path.startswith("/api/history"):
+                if not self._token_ok():
+                    return self._send(403, b"forbidden", "text/plain")
+                if url.path == "/api/settings":
+                    return self._json({"values": settings.current(), "models": settings.MODELS,
+                                       "config_path": core.CONFIG_PATH})
+                if url.path == "/api/history":
+                    items = history.listing()
+                    for c in items:
+                        a = apps.APPS.get(c["app"])
+                        c["app_name"] = a.name if a else c["app"]
+                    return self._json({"chats": items, "enabled": bool(core.config().get("history", True)),
+                                       "current": state.chats})
+                if url.path == "/api/history/get":
+                    try:
+                        chat = history.get(q.get("id", [""])[0])
+                    except ValueError:
+                        chat = None
+                    return self._json(chat) if chat else self._json({"error": "not found"}, 404)
             if url.path == "/api/wait":
                 if not self._token_ok():
                     return self._send(403, b"forbidden", "text/plain")
@@ -315,16 +336,66 @@ def make_handler(state: ChatState, token: str, port_box: dict):
                     if app in apps.APPS:
                         state.sessions.pop(app, None)
                         state.always.pop(app, None)
+                        state.chats.pop(app, None)
                     return self._json({"ok": True})
+                if path == "/api/settings":
+                    return self._settings(body)
+                if path == "/api/history/open":
+                    if state.busy:
+                        return self._json({"error": "Wait until Claude has finished answering."}, 409)
+                    try:
+                        chat = history.get(str(body.get("id", "")))
+                    except ValueError:
+                        chat = None
+                    if not chat or chat.get("app") not in apps.APPS:
+                        return self._json({"error": "That chat is gone."}, 404)
+                    app = chat["app"]
+                    state.chats[app] = chat["id"]
+                    state.always.pop(app, None)
+                    if chat.get("session_id"):
+                        state.sessions[app] = chat["session_id"]
+                    else:
+                        state.sessions.pop(app, None)
+                    a = apps.APPS[app]
+                    return self._json({**chat, "app_name": a.name, "kind": a.kind, "noun": a.noun})
+                if path == "/api/history/delete":
+                    cid = str(body.get("id", ""))
+                    try:
+                        history.delete(cid)
+                    except ValueError:
+                        return self._json({"error": "bad id"}, 400)
+                    for app, c in list(state.chats.items()):
+                        if c == cid:
+                            state.chats.pop(app)
+                    return self._json({"ok": True})
+                if path == "/api/history/clear":
+                    n = history.clear()
+                    state.chats.clear()
+                    return self._json({"ok": True, "deleted": n})
             except Exception as e:
                 core.log("chat api: " + traceback.format_exc())
                 return self._json({"error": str(e)}, 500)
             self._send(404, b"not found", "text/plain")
 
+        def _settings(self, body: dict):
+            try:
+                values = settings.reset() if body.get("reset") else settings.save(body.get("changes") or {})
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            if body.get("reset") or "window.edit_mode" in (body.get("changes") or {}):
+                state.mode = values["window.edit_mode"]
+            if state.on_settings:
+                try:
+                    state.on_settings(core.config())
+                except Exception:
+                    core.log("on_settings: " + traceback.format_exc())
+            return self._json({"values": values})
+
         def _stream(self, body: dict):
             msg = (body.get("message") or "").strip()
             if not msg:
                 return self._json({"error": "empty message"}, 400)
+            shown = str(body.get("shown") or msg)[:20000]   # what the page showed (suggestions differ)
             target, client = state.target_fn()
             want = body.get("app")
             if want in apps.APPS and (target is None or target.key != want):
@@ -353,7 +424,21 @@ def make_handler(state: ChatState, token: str, port_box: dict):
                 self.close_connection = True
                 wlock = threading.Lock()
 
+                rec = history.Recorder() if cfg.get("history", True) else None
+                chat_id = None
+                if rec is not None:
+                    try:
+                        chat_id = state.chats.get(target.key)
+                        if not chat_id or history.get(chat_id) is None:
+                            chat_id = state.chats[target.key] = history.create(target.key, shown)["id"]
+                        history.add(chat_id, {"role": "user", "text": shown})
+                    except Exception:
+                        core.log("history: " + traceback.format_exc())
+                        rec = None
+
                 def emit(ev: dict):
+                    if rec is not None:
+                        rec.event(ev)
                     if ev.get("type") == "tool":
                         ev = {**ev, "label": status_label(ev.get("name", ""), target.noun)}
                     with wlock:
@@ -374,6 +459,11 @@ def make_handler(state: ChatState, token: str, port_box: dict):
                                 approval=approval)
                 if ans.session_id:
                     state.sessions[target.key] = ans.session_id
+                if rec is not None and chat_id:
+                    try:
+                        history.add(chat_id, rec.message(ans.text, ans.error), ans.session_id)
+                    except Exception:
+                        core.log("history: " + traceback.format_exc())
                 state.inspector.cache.pop(target.key, None)
                 emit({"type": "error", "message": ans.error} if ans.error
                      else {"type": "done", "text": ans.text})

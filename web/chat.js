@@ -76,21 +76,24 @@ async function api(path, body) {
 
 // ---------- look & document state
 
-let lookApplied = false, thinkingAnim = "pulse", lookGreeting = "";
+let lookKey = "", thinkingAnim = "pulse", lookGreeting = "";
 function thinkingClass() { return thinkingAnim === "none" ? "thinking" : `thinking anim-${thinkingAnim}`; }
 function applyLook(look) {
-  if (lookApplied) return;
-  lookApplied = true;
+  const key = JSON.stringify(look);
+  if (key === lookKey) return;          // applied again when settings change it
+  lookKey = key;
   const prefersDark = matchMedia("(prefers-color-scheme: dark)").matches;
   const dark = look.theme === "dark" || (look.theme !== "light" && prefersDark);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.removeAttribute("style");
   const colors = Object.assign({}, look.colors || {}, dark ? look.colors_dark || {} : {});
   for (const [k, v] of Object.entries(colors)) document.documentElement.style.setProperty(`--${k}`, v);
   if (look.font) document.documentElement.style.setProperty("--font", look.font);
   if (look.response_font) document.documentElement.style.setProperty("--response-font", look.response_font);
   $("name").textContent = look.name || "Claude";
   document.title = look.name || "Claude";
-  if (look.greeting) lookGreeting = look.greeting;
+  lookGreeting = look.greeting || "";
+  document.querySelectorAll(".greeting").forEach((h) => { if (lookGreeting) h.textContent = lookGreeting; });
   if (["spin", "pulse", "none"].includes(look.thinking_animation)) thinkingAnim = look.thinking_animation;
 }
 
@@ -433,7 +436,7 @@ async function send(message, { shown, document: whole } = {}) {
     const r = await fetch("/api/send", {
       method: "POST",
       headers: { "X-Token": token, "Content-Type": "application/json" },
-      body: JSON.stringify({ message, app: currentApp, options: { selection: opts.selection, document: whole ?? opts.document, mode } }),
+      body: JSON.stringify({ message, shown: shown || message, app: currentApp, options: { selection: opts.selection, document: whole ?? opts.document, mode } }),
     });
     if (!r.ok || !r.body) {
       const d = await r.json().catch(() => ({})); throw new Error(d.error || `HTTP ${r.status}`);
@@ -488,6 +491,199 @@ $("new").addEventListener("click", async () => {
   t.el.querySelectorAll(".msg").forEach((m) => m.remove());
   t.empty.style.display = ""; input.placeholder = `Ask about ${WHAT[docKind] || "this app"}…`; input.focus();
 });
+
+// ---------- pages: history and settings
+
+function openSheet(id) {
+  document.querySelectorAll(".sheet").forEach((sh) => { sh.hidden = sh.id !== id; });
+  toggleMenu(false);
+}
+function closeSheets() {
+  document.querySelectorAll(".sheet").forEach((sh) => { sh.hidden = true; });
+  input.focus();
+}
+document.querySelectorAll(".sheet [data-close]").forEach((b) => b.addEventListener("click", closeSheets));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.querySelector(".sheet:not([hidden])")) { e.preventDefault(); closeSheets(); }
+});
+
+// Past chats, shown again as they looked: your messages, answers, settled cards.
+function renderPast(chat) {
+  const t = threadFor(chat.app);
+  t.el.querySelectorAll(".msg").forEach((m) => m.remove());
+  if (!chat.messages.length) { t.empty.style.display = ""; return; }
+  hideEmpty(t);
+  for (const m of chat.messages) {
+    const el = document.createElement("div");
+    if (m.role === "user") {
+      el.className = "msg user";
+      el.innerHTML = '<div class="bubble"></div>';
+      el.firstChild.textContent = m.text;
+    } else {
+      el.className = "msg assistant";
+      el.innerHTML = '<img class="logo" src="/logo" alt=""><div class="body"></div>';
+      const body = el.querySelector(".body");
+      let all = "";
+      for (const p of m.parts || []) {
+        if (p.card !== undefined) {
+          const card = permissionCard({ id: "", title: p.card, detail: "", always_label: "" });
+          settleCard(card, p.decision);
+          body.appendChild(card);
+        } else if (p.md) {
+          const md = document.createElement("div"); md.className = "md"; md.innerHTML = markdown(p.md);
+          body.appendChild(md); all += (all ? "\n\n" : "") + p.md;
+        }
+      }
+      if (m.error) { const e = document.createElement("div"); e.className = "error"; e.textContent = m.error; body.appendChild(e); }
+      if (all) {
+        const acts = document.createElement("div"); acts.className = "actions";
+        const b = document.createElement("button"); b.className = "act"; b.innerHTML = ICONS.copy + "<span>Copy</span>";
+        b.onclick = () => copy(all); acts.appendChild(b); body.appendChild(acts);
+      }
+    }
+    t.el.appendChild(el);
+  }
+  t.el.querySelectorAll(".msg.assistant").forEach((e, i, all) => e.classList.toggle("last", i === all.length - 1));
+  if (chat.app === currentApp) { input.placeholder = `Reply to ${$("name").textContent || "Claude"}…`; scroller.scrollTop = scroller.scrollHeight; }
+}
+
+let historyFilter = "app", historyData = { chats: [], current: {} };
+function dayLabel(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86400000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  if (diff < 7) return d.toLocaleDateString(undefined, { weekday: "long" });
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+}
+function renderHistory() {
+  const list = $("history-list"), q = $("history-search").value.trim().toLowerCase();
+  list.textContent = "";
+  $("filter-app").textContent = appName ? `${appName}` : "This app";
+  const items = historyData.chats.filter((c) =>
+    (historyFilter === "all" || !currentApp || c.app === currentApp) && (!q || c.title.toLowerCase().includes(q)));
+  if (!items.length) {
+    const p = document.createElement("div"); p.className = "hist-empty";
+    p.textContent = q ? "No chats match." : "No saved chats yet.";
+    list.appendChild(p); return;
+  }
+  let lastDay = "";
+  for (const c of items) {
+    const day = dayLabel(c.updated);
+    if (day !== lastDay) {
+      const h = document.createElement("div"); h.className = "hist-day"; h.textContent = day; list.appendChild(h); lastDay = day;
+    }
+    const row = document.createElement("div");
+    row.className = "hist-item" + (historyData.current[c.app] === c.id ? " current" : "");
+    row.tabIndex = 0; row.setAttribute("role", "button");
+    const time = new Date(c.updated * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    row.innerHTML = '<div class="hist-text"><span class="hist-title"></span><span class="hist-meta"></span></div>' +
+      '<button type="button" class="hist-del" title="Delete chat" aria-label="Delete chat">' +
+      '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg></button>';
+    row.querySelector(".hist-title").textContent = c.title;
+    const n = c.count === 1 ? "1 message" : `${c.count} messages`;
+    row.querySelector(".hist-meta").textContent = [historyFilter === "all" ? c.app_name : "", time, n].filter(Boolean).join(" · ");
+    const open = () => openChat(c);
+    row.addEventListener("click", (e) => { if (!e.target.closest(".hist-del")) open(); });
+    row.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === row) open(); });
+    row.querySelector(".hist-del").addEventListener("click", async () => {
+      await api("/api/history/delete", { id: c.id }).catch((e) => toast(e.message, true));
+      historyData.chats = historyData.chats.filter((x) => x.id !== c.id);
+      if (historyData.current[c.app] === c.id) delete historyData.current[c.app];
+      renderHistory();
+    });
+    list.appendChild(row);
+  }
+}
+async function showHistory() {
+  openSheet("history-sheet");
+  $("history-search").value = "";
+  try {
+    historyData = await api("/api/history");
+    $("history-off").hidden = historyData.enabled;
+  } catch (e) { toast(e.message, true); }
+  renderHistory();
+  $("history-search").focus();
+}
+async function openChat(c) {
+  if (busy) { toast("Wait until Claude has finished answering.", true); return; }
+  try {
+    const chat = await api("/api/history/open", { id: c.id });
+    if (!currentApp) switchApp(chat.app, chat.app_name, chat.kind, chat.noun);   // nothing open: show it anyway
+    renderPast(chat);
+    closeSheets();
+    if (chat.app !== currentApp) toast(`Opened in ${c.app_name}. Switch to ${c.app_name} to carry on.`);
+  } catch (e) { toast(e.message, true); }
+}
+$("history-btn").addEventListener("click", showHistory);
+$("history-search").addEventListener("input", renderHistory);
+$("history-filter").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+  historyFilter = b.dataset.f;
+  $("history-filter").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+  renderHistory();
+}));
+
+// Settings save as you change them.
+const form = $("settings-form");
+let settingsTimer = null, settingsPending = {};
+function fillSettings(values) {
+  for (const el of form.elements) {
+    if (!el.name || !(el.name in values)) continue;
+    const v = values[el.name];
+    if (el.type === "checkbox") el.checked = !!v;
+    else if (el.type === "color") { el.value = v || getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#c96442"; el.dataset.set = v ? "1" : ""; }
+    else el.value = v ?? "";
+  }
+  form.elements["button_size"].disabled = !values.button;
+}
+async function showSettings() {
+  openSheet("settings-sheet");
+  $("settings-saved").textContent = "";
+  try {
+    const r = await api("/api/settings");
+    fillSettings(r.values);
+    $("settings-path").textContent = `Saved in ${r.config_path}`;
+  } catch (e) { toast(e.message, true); }
+}
+async function saveSettings(changes, reset) {
+  try {
+    const r = await api("/api/settings", reset ? { reset: true } : { changes });
+    fillSettings(r.values);
+    $("settings-saved").textContent = "Saved";
+    setTimeout(() => { $("settings-saved").textContent = ""; }, 1500);
+    lookKey = ""; await refreshState(true);
+    showMode((await api("/api/state")).mode);
+  } catch (e) {
+    toast(e.message, true);
+    showSettings();
+  }
+}
+function queueSetting(el) {
+  let v = el.type === "checkbox" ? el.checked : el.value;
+  if (el.type === "number") { if (el.value === "" || !el.checkValidity()) { el.reportValidity(); return; } v = Number(el.value); }
+  settingsPending[el.name] = v;
+  clearTimeout(settingsTimer);
+  const wait = el.type === "text" || el.type === "number" ? 500 : 0;
+  settingsTimer = setTimeout(() => { const c = settingsPending; settingsPending = {}; saveSettings(c); }, wait);
+}
+form.addEventListener("input", (e) => { if (e.target.name && e.target.type !== "color") queueSetting(e.target); });
+form.addEventListener("change", (e) => { if (e.target.name && (e.target.type === "color" || e.target.tagName === "SELECT" || e.target.type === "checkbox")) queueSetting(e.target); });
+form.addEventListener("submit", (e) => e.preventDefault());
+$("accent-reset").addEventListener("click", () => saveSettings({ "window.colors.accent": "" }));
+$("settings-reset").addEventListener("click", () => saveSettings(null, true));
+$("history-clear").addEventListener("click", async (e) => {
+  const b = e.currentTarget;
+  if (b.dataset.armed !== "1") {      // ask once: it can't be undone
+    b.dataset.armed = "1"; b.textContent = "Delete all chats?";
+    setTimeout(() => { b.dataset.armed = ""; b.textContent = "Delete all"; }, 4000);
+    return;
+  }
+  b.dataset.armed = ""; b.textContent = "Delete all";
+  try { const r = await api("/api/history/clear", {}); toast(r.deleted === 1 ? "Deleted 1 chat" : `Deleted ${r.deleted} chats`); }
+  catch (err) { toast(err.message, true); }
+});
+$("settings-btn").addEventListener("click", showSettings);
 
 showMode(mode);
 refreshState().then(() => { if (!currentApp) { threadFor("none").el.hidden = false; renderSuggestions(); } });

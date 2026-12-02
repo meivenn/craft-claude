@@ -35,6 +35,11 @@ window. The panel follows you when you switch to another craft app.
   chat with that app.
 - **Conversations:** one per app. Switching apps swaps the thread shown in the
   panel; "New chat" (the pencil) starts that app's conversation over.
+- **History:** every chat is saved as you go (one JSON file per chat in
+  `~/.local/share/craft-claude/history`, readable only by you, the newest 500
+  kept). The clock button lists them by day, for this app or all apps, with a
+  search box. Opening one shows it as it was and lets Claude carry on where it
+  left off. Turn it off, or delete everything, in Settings.
 - **Docking:** the panel is a floating window, 420 px wide by default.
   - Beside a **floating** craft window: it goes to the right of the app. If there
     isn't room, the app is narrowed to make room, and gets its width back when the
@@ -111,7 +116,13 @@ hl.exec_cmd("$HOME/craft-claude/craft-claude daemon")
 
 ## Settings
 
-Everything is optional. Put it in `~/.config/craft-claude/config.json`:
+The sliders button in the panel's header opens the settings page: model, the mode
+the panel starts in, time limit, theme, name, greeting, accent colour, panel
+width and gap, the narrowest an app may get, the floating button and its size,
+and chat history. Changes save as you make them and apply straight away. They go
+to `~/.config/craft-claude/config.json`; other keys in that file are kept.
+
+You can also edit the file by hand. Everything is optional:
 
 ```json
 {
@@ -122,6 +133,7 @@ Everything is optional. Put it in `~/.config/craft-claude/config.json`:
   "button": true,
   "button_size": 34,
   "button_offset": [12, 40],
+  "history": true,
   "mcp_command": "~/.local/bin/craft-mcp",
   "timeout": 600,
   "max_doc_chars": 60000,
@@ -170,6 +182,8 @@ python3 tests/live_chat.py pdfcraft "Open ~/x.pdf and read page 1"   # end to en
 | `core.py` | config, `claude -p` command line and streaming |
 | `apps.py` | the craft apps, focused window, live/headless, header summaries, read-only tools |
 | `mcpclient.py` | small stdio MCP client (header and tool list) |
+| `settings.py` | the settings page: allowed keys, checks, writing config.json |
+| `history.py` | saved chats (one JSON file each) and recording answers |
 | `describe.py` | permission card titles, "Always allow" labels, status lines |
 | `dock.py` | Hyprland docking: pure plans plus the dispatchers that apply them |
 | `approver.py` | `--permission-prompt-tool` MCP server that asks the panel |
