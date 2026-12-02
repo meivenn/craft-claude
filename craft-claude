@@ -1,0 +1,4 @@
+#!/bin/sh
+# The Claude panel for the ArtCraft apps:  craft-claude [toggle|show|hide|quit]
+here="$(dirname "$(readlink -f "$0")")"
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m craftclaude.window "$@"

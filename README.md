@@ -1,0 +1,151 @@
+# Claude panel for the ArtCraft apps
+
+A Claude side panel for DeckCraft, WordCraft, GridCraft, PhotoCraft, LightCraft and
+PdfCraft on Hyprland. It looks and works like the chat window of
+[Claude for LibreOffice](https://github.com/meivenn/libreoffice-claude) and reuses its
+code (MIT): the same chat page, the three edit modes (Ask before edits / Edit
+automatically / Chat only), permission cards with Allow / Always allow / Deny, and
+streamed answers.
+
+The craft apps have no plugin system, so the panel is its own window. One key shows
+or hides it, docked to the right of the craft window you're working in, and it
+follows you when you switch to another craft app.
+
+## How it works
+
+- **Which app:** the most recently focused window whose class is
+  `ai.storyteller.<app>` (from `hyprctl clients`, so it stays right while the panel
+  itself has focus).
+- **Which tools:** Claude gets only that app's MCP server, through
+  `~/.local/bin/craft-mcp <app>`. That script attaches to the running app when its
+  control port is open (live: changes appear in the window) and otherwise starts
+  a headless session limited to your home folder. PdfCraft is always headless.
+- **Header:** app, document name and where you are (for example "DeckCraft ·
+  Presentation1 · Live · Slide 2 of 3"). The panel asks the app's own MCP server:
+  `inspect_document` (DeckCraft), `list_documents` (WordCraft),
+  `inspect_workbook` (GridCraft), `session_list` (PhotoCraft) and `doc_inspect`
+  (LightCraft). For headless apps it uses the window title. The panel never
+  touches the apps' control ports or tokens itself.
+- **Ask before edits:** read-only tools run without asking. These are the tools the
+  server marks `readOnlyHint`, plus a few that only move the view or selection
+  (`go_to_slide`, `select`, `select_text`, `doc_select`, `select_photos`). Anything
+  else shows a card titled in plain words, such as "Add a title and content slide",
+  "Write cells from A1" or "Delete pages 2, 3". "Always allow" lasts for the current
+  chat with that app.
+- **Conversations:** one per app. Switching apps swaps the thread shown in the
+  panel; "New chat" (the pencil) starts that app's conversation over.
+- **Docking:** the panel is a floating window, 420 px wide by default.
+  - Beside a **floating** craft window: it goes to the right of the app. If there
+    isn't room, the app is narrowed to make room, and gets its width back when the
+    panel hides or moves to another app.
+  - Over a **tiled** craft window: it sits along the app's right edge. Tiled layouts
+    can't be narrowed reliably, and the panel never changes your layout.
+  - It follows focus to other craft apps, on any workspace, through Hyprland's event
+    socket, and re-docks when the app moves or resizes.
+
+## Install
+
+Needs Python 3 with PyGObject, GTK 3 and WebKit2GTK 4.1 (`python-gobject`,
+`webkit2gtk-4.1`), the `claude` CLI, and the craft apps with `craft-mcp`.
+
+Start the apps from their menu entries in `~/.local/share/applications`: they open
+the control ports (DeckCraft 7990, WordCraft 7991, GridCraft 7992, PhotoCraft
+7993, LightCraft 7980), and without those Claude works headless.
+
+### Keybinding (Hyprland Lua config)
+
+Add this to `~/.config/hypr/edit_here/source/keybinds.lua` (SUPER + CTRL + C was free
+when this was written; pick any free key):
+
+```lua
+hl.bind("SUPER + CTRL + C",
+    hl.dsp.exec_cmd(os.getenv("HOME") .. "/craft-claude/craft-claude toggle"),
+    { description = "Claude panel for the craft apps" })
+```
+
+Optional: the panel adds a runtime window rule every time it opens, so it maps as
+floating instead of tiling for a moment first. That rule is lost when the config
+reloads and comes back on the next show. To make it permanent, add this to
+`window_rules.lua`:
+
+```lua
+hl.window_rule({
+    name  = "craft-claude-panel",
+    match = { class = "^(craft-claude)$" },
+    float = true,
+    size  = "420 800",
+})
+```
+
+### Commands
+
+```
+craft-claude [toggle|show|hide|quit]
+```
+
+The first call starts the panel (chat server, window, docking). Later calls go to the
+running panel. Closing the window only hides it, so conversations are kept until
+`craft-claude quit`.
+
+## Settings
+
+Everything is optional. Put it in `~/.config/craft-claude/config.json`:
+
+```json
+{
+  "model": "claude-sonnet-5-5",
+  "panel_width": 420,
+  "panel_gap": 6,
+  "min_app_width": 640,
+  "mcp_command": "~/.local/bin/craft-mcp",
+  "timeout": 600,
+  "max_doc_chars": 60000,
+  "window": {
+    "name": "Claude",
+    "edit_mode": "ask",
+    "theme": "auto",
+    "greeting": "What are we making?",
+    "colors": {"accent": "#c96442"},
+    "logo": "~/Pictures/me.png",
+    "logo_thinking": "~/Pictures/me-thinking.gif"
+  }
+}
+```
+
+The `window` keys are the same as in Claude for LibreOffice. The log is in
+`~/.cache/craft-claude/log.txt`.
+
+## Known limits
+
+- **PhotoCraft live:** its control bridge needs a token
+  (`--control-token-file`). `craft-mcp photocraft` doesn't pass one yet, so with
+  PhotoCraft open on port 7993 its MCP server exits, and the header reports that it
+  can't read the app. Until `craft-mcp` and the menu entry share a token file,
+  close PhotoCraft's control port (or start it without `--control`) to work headless.
+- Headless sessions work on their own copy of a file. Changes reach the open window
+  only after Claude saves and you reopen the file.
+
+## Development
+
+```
+python3 -m unittest discover -s tests -t tests      # server, cards, docking plans
+python3 -m craftclaude.chatserver                     # server alone; open the printed URL in a browser
+python3 tests/live_chat.py pdfcraft "Open ~/x.pdf and read page 1"   # end to end, needs claude
+```
+
+`craftclaude/`:
+
+| file | what |
+| --- | --- |
+| `window.py` | GTK/WebKit window, single instance, toggle/show/hide/quit |
+| `chatserver.py` | local HTTP + SSE server: modes, permission cards, context for Claude |
+| `core.py` | config, `claude -p` command line and streaming |
+| `apps.py` | the craft apps, focused window, live/headless, header summaries, read-only tools |
+| `mcpclient.py` | small stdio MCP client (header and tool list) |
+| `describe.py` | permission card titles, "Always allow" labels, status lines |
+| `dock.py` | Hyprland docking: pure plans plus the dispatchers that apply them |
+| `approver.py` | `--permission-prompt-tool` MCP server that asks the panel |
+
+## License
+
+MIT, like Claude for LibreOffice, which much of this code comes from.

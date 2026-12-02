@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude</title>
+<link rel="stylesheet" href="/assets/chat.css">
+</head>
+<body>
+<header class="top">
+  <img class="logo" src="/logo" alt="">
+  <div class="who">
+    <div class="name" id="name">Claude</div>
+    <div class="doc" id="doc">Connecting…</div>
+  </div>
+  <button class="icon-btn" id="new" title="New chat" aria-label="New chat">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+  </button>
+</header>
+
+<main id="scroll"></main>
+
+<template id="thread-tpl">
+  <div class="thread">
+    <section class="empty">
+      <img class="logo big" src="/logo" alt="">
+      <h1 class="greeting">How can I help?</h1>
+      <div class="suggestions"></div>
+    </section>
+  </div>
+</template>
+
+<footer class="composer-wrap">
+  <form class="composer" id="composer">
+    <textarea id="input" rows="1" placeholder="How can I help you today?" autocomplete="off"></textarea>
+    <div class="composer-row">
+      <div class="pills">
+        <button type="button" class="pill on" data-opt="selection" title="Tell Claude where you are: the current slide, sheet, selection">Selection</button>
+        <button type="button" class="pill" data-opt="document" title="Send everything the app reports about the open document">Whole doc</button>
+      </div>
+      <div class="mode-wrap">
+        <button type="button" class="mode-btn" id="mode-btn" aria-haspopup="menu" aria-expanded="false" title="What Claude may do in the app (Shift+Tab)">
+          <span class="mode-icon" id="mode-icon"></span><span id="mode-label">Ask before edits</span>
+          <svg class="chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="mode-menu" id="mode-menu" role="menu" hidden></div>
+      </div>
+      <span class="spacer"></span>
+      <button type="submit" class="send" id="send" title="Send (Enter)" aria-label="Send">
+        <svg class="i-send" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+        <svg class="i-stop" viewBox="0 0 24 24" width="14" height="14"><rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </form>
+  <div class="fineprint">Claude can make mistakes. Check answers before you use them.</div>
+</footer>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="/assets/chat.js"></script>
+</body>
+</html>
