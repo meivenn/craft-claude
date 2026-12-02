@@ -23,6 +23,7 @@ from typing import Callable
 from . import apps, core
 
 PANEL_CLASS = "craft-claude"
+BUTTON_TITLE = "craft-claude-button"   # the floating button: same class, its own title
 
 
 @dataclass(frozen=True)
@@ -105,13 +106,24 @@ def win(addr: str) -> str:
 def register_rule(width: int) -> None:
     """A runtime window rule so the panel maps floating instead of first tiling.
     Not saved anywhere: it's gone after a config reload, and set again on show."""
+    _eval('hl.window_rule({ name = "craft-claude-panel", match = { class = "^(craft-claude)$" }, '
+          f'float = true, size = "{int(width)} 800" }})')
+
+
+def register_button_rule(size: int) -> None:
+    """The floating button: no border, shadow, blur, animation or keyboard focus.
+    Registered after the panel's rule so its size wins."""
+    _eval('hl.window_rule({ name = "craft-claude-button", '
+          f'match = {{ class = "^(craft-claude)$", title = "^({BUTTON_TITLE})$" }}, '
+          f'float = true, size = "{int(size)} {int(size)}", no_focus = true, border_size = 0, '
+          'no_shadow = true, no_blur = true, rounding = 0, decorate = false, no_anim = true })')
+
+
+def _eval(lua: str) -> None:
     try:
-        subprocess.run(["hyprctl", "eval",
-                        'hl.window_rule({ name = "craft-claude-panel", match = { class = "^(craft-claude)$" }, '
-                        f'float = true, size = "{int(width)} 800" }})'],
-                       capture_output=True, text=True, timeout=3)
+        subprocess.run(["hyprctl", "eval", lua], capture_output=True, text=True, timeout=3)
     except Exception as e:
-        core.log(f"window rule: {e}")
+        core.log(f"hyprctl eval: {e}")
 
 
 def _close(a: Rect, b: Rect, tol: int = 2) -> bool:
@@ -141,6 +153,35 @@ def dock_steps(panel: dict, target: dict, p: Plan) -> list[str]:
     return out
 
 
+def button_rect(app: Rect, panel: Rect | None, size: int, offset: tuple[int, int] = (12, 40)) -> Rect:
+    """Where the floating button goes: near the app's top-right corner, below its
+    title bar. While the panel is open over the app's edge, it moves to the panel's
+    left edge so it never covers the panel."""
+    right = app.right
+    if panel is not None and panel.x < app.right:
+        right = panel.x
+    return Rect(right - offset[0] - size, app.y + offset[1], size, size)
+
+
+def button_steps(button: dict, target: dict, r: Rect, raise_it: bool = False) -> list[str]:
+    """Dispatchers that put the button at r on the app's workspace (empty when it's there)."""
+    out = []
+    bw = win(button["address"])
+    if not button.get("floating"):
+        out.append(f'hl.dsp.window.float({{ action = "enable", window = {bw} }})')
+    ws = target.get("workspace") or {}
+    if (button.get("workspace") or {}).get("id") != ws.get("id"):
+        name = ws.get("name") or str(ws.get("id"))
+        dest = name if name.startswith("special:") else str(ws.get("id"))
+        out.append(f"hl.dsp.window.move({{ workspace = {lua_str(dest)}, follow = false, window = {bw} }})")
+    if out or not _close(rect_of(button), r):
+        out.append(f"hl.dsp.window.resize({{ x = {r.w}, y = {r.h}, window = {bw} }})")
+        out.append(f"hl.dsp.window.move({{ x = {r.x}, y = {r.y}, window = {bw} }})")
+    if out or raise_it:
+        out.append(f'hl.dsp.window.alter_zorder({{ mode = "top", window = {bw} }})')
+    return out
+
+
 def event_socket_path() -> str | None:
     sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
     run = os.environ.get("XDG_RUNTIME_DIR")
@@ -153,10 +194,13 @@ class Docker:
     """Keeps the panel beside the most recently focused craft window."""
 
     def __init__(self, pid: int, on_anchor: Callable[[dict | None], None] | None = None,
-                 cfg_fn=core.config):
+                 cfg_fn=core.config, on_button: Callable[[bool], None] | None = None):
         self.pid = pid
         self.cfg_fn = cfg_fn
         self.on_anchor = on_anchor or (lambda c: None)
+        self.on_button = on_button          # None: no floating button
+        self.button_shown = False
+        self._raise = True
         self.visible = False
         self.anchor: dict | None = None
         self.narrowed: dict[str, tuple[int, int, int]] = {}  # app address -> (narrowed w, original w, original x)
@@ -171,22 +215,37 @@ class Docker:
         return apps.hyprctl_json("clients") or []
 
     def panel_client(self, clients: list) -> dict | None:
-        mine = [c for c in clients if c.get("pid") == self.pid and c.get("class") == PANEL_CLASS]
+        mine = [c for c in clients if c.get("pid") == self.pid and c.get("class") == PANEL_CLASS
+                and c.get("title") != BUTTON_TITLE]
         return mine[0] if mine else None
+
+    def button_client(self, clients: list) -> dict | None:
+        mine = [c for c in clients if c.get("pid") == self.pid and c.get("title") == BUTTON_TITLE]
+        return mine[0] if mine else None
+
+    def _button(self, show: bool) -> None:
+        if self.on_button and show != self.button_shown:
+            self.button_shown = show
+            self.on_button(show)
 
     # ---- docking
 
     def dock(self, clients: list | None = None) -> None:
         with self.lock:
-            if not self.visible:
+            if not self.visible and not self.on_button:
                 return
             clients = self.clients() if clients is None else clients
-            panel = self.panel_client(clients)
             target = apps.focused_craft(clients)
-            if panel is None:
-                return
+            if target is None or target.get("fullscreen"):
+                self._button(False)
+            else:
+                self._button(True)
             if target is None:
                 self._set_anchor(None)
+                return
+            panel = self.panel_client(clients) if self.visible else None
+            if panel is None:
+                self._place_button(clients, target, None)
                 return
             if self.anchor and self.anchor.get("address") != target.get("address"):
                 self.restore(self.anchor.get("address"), clients)
@@ -204,6 +263,24 @@ class Docker:
                                                     old[2] if old else target["at"][0])
             for expr in dock_steps(panel, target, p):
                 dispatch(expr)
+            self._place_button(None, target, p)
+
+    def _place_button(self, clients: list | None, target: dict, p: Plan | None) -> None:
+        if not self.on_button or target.get("fullscreen"):
+            return
+        if clients is None or p is not None:   # the panel just moved things: read them again
+            clients = self.clients()
+            target = next((c for c in clients if c.get("address") == target["address"]), target)
+        button = self.button_client(clients)
+        if button is None:
+            return
+        cfg = self.cfg_fn()
+        size = int(cfg["button_size"])
+        r = button_rect(rect_of(target), p.panel if p is not None else None, size,
+                        tuple(cfg["button_offset"]))
+        raise_it, self._raise = self._raise, False
+        for expr in button_steps(button, target, r, raise_it):
+            dispatch(expr)
 
     def restore(self, addr: str | None, clients: list | None = None) -> None:
         """Give a narrowed app its width (and place) back, if the user hasn't resized it since."""
@@ -250,7 +327,9 @@ class Docker:
                         line, buf = buf.split(b"\n", 1)
                         ev = line.split(b">>", 1)[0]
                         if ev in (b"activewindowv2", b"closewindow", b"movewindowv2", b"changefloatingmode",
-                                  b"fullscreen", b"workspacev2"):
+                                  b"fullscreen", b"workspacev2", b"openwindow"):
+                            if ev == b"activewindowv2":
+                                self._raise = True   # a click may have raised the app over the button
                             self._wake.set()
             except OSError:
                 pass
@@ -258,9 +337,9 @@ class Docker:
 
     def _poll(self) -> None:
         while True:
-            self._wake.wait(0.8)
+            self._wake.wait(0.8 if self.visible else 2.0)
             self._wake.clear()
-            if self.visible:
+            if self.visible or self.on_button:
                 try:
                     self.dock()
                 except Exception as e:

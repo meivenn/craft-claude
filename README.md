@@ -7,9 +7,10 @@ code (MIT): the same chat page, the three edit modes (Ask before edits / Edit
 automatically / Chat only), permission cards with Allow / Always allow / Deny, and
 streamed answers.
 
-The craft apps have no plugin system, so the panel is its own window. One key shows
-or hides it, docked to the right of the craft window you're working in, and it
-follows you when you switch to another craft app.
+The craft apps have no plugin system, so the panel is its own window. A small round
+Claude button floats near the top-right corner of the craft window you're in; click
+it (or press the key below) to show or hide the panel, docked to the right of that
+window. The panel follows you when you switch to another craft app.
 
 ## How it works
 
@@ -42,17 +43,23 @@ follows you when you switch to another craft app.
     can't be narrowed reliably, and the panel never changes your layout.
   - It follows focus to other craft apps, on any workspace, through Hyprland's event
     socket, and re-docks when the app moves or resizes.
+- **Button:** a borderless 34 px window (same class, title `craft-claude-button`)
+  that never takes focus. It sits 12 px in from the app's right edge and 40 px down,
+  moves to the panel's left edge while the panel covers that corner, and hides when
+  no craft app is open or the app is fullscreen.
 
 ## Install
 
 Needs Python 3 with PyGObject, GTK 3 and WebKit2GTK 4.1 (`python-gobject`,
 `webkit2gtk-4.1`), the `claude` CLI, and the craft apps with `craft-mcp`.
 
-Start the apps from their menu entries in `~/.local/share/applications`: they open
-the control ports (DeckCraft 7990, WordCraft 7991, GridCraft 7992, PhotoCraft
-7993, LightCraft 7980), and without those Claude works headless. PhotoCraft's entry
-runs `~/.local/bin/photocraft-control`, which also sets up its control token (see
-Known limits).
+Start the apps from their menu entries in `~/.local/share/applications`. Each entry
+runs `craft-claude launch <the app's command>`, which starts the panel in the
+background (button only) and then the app. The entries also open the control ports
+(DeckCraft 7990, WordCraft 7991, GridCraft 7992, PhotoCraft 7993, LightCraft 7980);
+without those Claude works headless. PhotoCraft's entry runs
+`~/.local/bin/photocraft-control`, which also sets up its control token (see Known
+limits).
 
 ### Keybinding (Hyprland Lua config)
 
@@ -82,12 +89,23 @@ hl.window_rule({
 ### Commands
 
 ```
-craft-claude [toggle|show|hide|quit]
+craft-claude [toggle|show|hide|daemon|quit]
+craft-claude launch COMMAND...
 ```
 
-The first call starts the panel (chat server, window, docking). Later calls go to the
-running panel. Closing the window only hides it, so conversations are kept until
+The first call starts the panel (chat server, window, docking, button). Later calls
+go to the running panel. `daemon` starts it without opening the panel, so only the
+button shows; `launch` does that and then runs COMMAND (used by the menu entries).
+Closing the window only hides it, so conversations are kept until
 `craft-claude quit`.
+
+To have the button even for apps started some other way, start the daemon with the
+session: add this line inside the `hl.on("hyprland.start", function() ... end)`
+block of `autostart.lua` (not added for you):
+
+```lua
+hl.exec_cmd("$HOME/craft-claude/craft-claude daemon")
+```
 
 ## Settings
 
@@ -99,6 +117,9 @@ Everything is optional. Put it in `~/.config/craft-claude/config.json`:
   "panel_width": 420,
   "panel_gap": 6,
   "min_app_width": 640,
+  "button": true,
+  "button_size": 34,
+  "button_offset": [12, 40],
   "mcp_command": "~/.local/bin/craft-mcp",
   "timeout": 600,
   "max_doc_chars": 60000,
@@ -114,6 +135,8 @@ Everything is optional. Put it in `~/.config/craft-claude/config.json`:
 }
 ```
 
+`button: false` turns the floating button off (restart with `craft-claude quit`).
+`button_offset` is how far in from the app's right edge and down from its top.
 The `window` keys are the same as in Claude for LibreOffice. The log is in
 `~/.cache/craft-claude/log.txt`.
 
@@ -140,7 +163,7 @@ python3 tests/live_chat.py pdfcraft "Open ~/x.pdf and read page 1"   # end to en
 
 | file | what |
 | --- | --- |
-| `window.py` | GTK/WebKit window, single instance, toggle/show/hide/quit |
+| `window.py` | GTK/WebKit window and floating button, single instance, commands |
 | `chatserver.py` | local HTTP + SSE server: modes, permission cards, context for Claude |
 | `core.py` | config, `claude -p` command line and streaming |
 | `apps.py` | the craft apps, focused window, live/headless, header summaries, read-only tools |

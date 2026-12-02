@@ -1,4 +1,12 @@
 #!/bin/sh
-# The Claude panel for the ArtCraft apps:  craft-claude [toggle|show|hide|quit]
+# The Claude panel for the ArtCraft apps:
+#   craft-claude [toggle|show|hide|daemon|quit]
+#   craft-claude launch COMMAND...   start the panel in the background (button only),
+#                                    then run COMMAND (used by the apps' menu entries)
 here="$(dirname "$(readlink -f "$0")")"
+if [ "$1" = launch ]; then
+    shift
+    "$0" daemon >/dev/null 2>&1 &
+    exec "$@"
+fi
 PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m craftclaude.window "$@"

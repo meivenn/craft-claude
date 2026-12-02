@@ -73,3 +73,40 @@ class StepsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ButtonTest(unittest.TestCase):
+    def test_rect_near_top_right(self):
+        from craftclaude.dock import button_rect
+        app = Rect(100, 50, 1000, 800)
+        self.assertEqual(button_rect(app, None, 34), Rect(1054, 90, 34, 34))
+        # panel over the app's right edge: button moves to the panel's left edge
+        self.assertEqual(button_rect(app, Rect(680, 50, 420, 800), 34), Rect(634, 90, 34, 34))
+        # panel beside the app: button stays on the app
+        self.assertEqual(button_rect(app, Rect(1106, 50, 420, 800), 34, (10, 20)), Rect(1056, 70, 34, 34))
+
+    def test_steps(self):
+        from craftclaude.dock import button_steps
+        target = helpers.client("ai.storyteller.deckcraft", ws=3)
+        r = Rect(954, 40, 34, 34)
+        btn = helpers.client("craft-claude", title="craft-claude-button", addr="0xb", ws=3,
+                             floating=True, at=(954, 40), size=(34, 34))
+        self.assertEqual(button_steps(btn, target, r), [])
+        raised = button_steps(btn, target, r, raise_it=True)
+        self.assertEqual(len(raised), 1)
+        self.assertIn("alter_zorder", raised[0])
+        away = dict(btn, floating=False, workspace={"id": 1, "name": "1"})
+        steps = button_steps(away, target, r)
+        self.assertIn("float", steps[0])
+        self.assertIn('workspace = "3"', steps[1])
+        self.assertIn("x = 954, y = 40", steps[3])          # move after resize
+        self.assertIn("alter_zorder", steps[-1])
+
+    def test_panel_and_button_are_told_apart(self):
+        from craftclaude.dock import Docker
+        d = Docker(100, on_anchor=lambda c: None)
+        cs = [helpers.client("craft-claude", title="craft-claude-button", addr="0xb"),
+              helpers.client("craft-claude", title="Claude", addr="0xp"),
+              helpers.client("craft-claude", title="Claude", addr="0xo", pid=999)]
+        self.assertEqual(d.panel_client(cs)["address"], "0xp")
+        self.assertEqual(d.button_client(cs)["address"], "0xb")

@@ -25,6 +25,9 @@ DEFAULTS: dict = {
     "panel_width": 420,                # logical pixels
     "panel_gap": 6,
     "min_app_width": 640,              # never shrink a floating app below this
+    "button": True,                    # the floating button over the craft app
+    "button_size": 34,
+    "button_offset": [12, 40],         # from the app's top-right corner (right, down)
 }
 
 

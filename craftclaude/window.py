@@ -1,11 +1,13 @@
 """The Claude panel: a GTK window around a WebKit view of the chat page, plus the
 chat server and the Hyprland docking, all in one single-instance process.
 
-    craft-claude [toggle|show|hide|quit]
+    craft-claude [toggle|show|hide|daemon|quit]
 
 The first launch starts everything; later launches send their command to the
-running panel (Gtk.Application handles that) and exit. Closing the window only
-hides it, so the conversation is kept until `craft-claude quit`."""
+running panel (Gtk.Application handles that) and exit. `daemon` starts it in the
+background without opening the panel: only the floating button shows, over the
+craft app you're in. Closing the window only hides it, so the conversation is
+kept until `craft-claude quit`."""
 
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ import os
 import subprocess
 import sys
 
-COMMANDS = ("toggle", "show", "hide", "quit")
+COMMANDS = ("toggle", "show", "hide", "daemon", "quit")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,15 +25,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("GdkPixbuf", "2.0")
     gi.require_version("WebKit2", "4.1")
     from gi.repository import GLib
     GLib.set_prgname("craft-claude")          # Wayland app id = window class
     GLib.set_application_name("Claude")
-    from gi.repository import Gio, Gtk, WebKit2
+    from gi.repository import Gdk, GdkPixbuf, Gio, Gtk, WebKit2
 
     from . import core
     from .chatserver import ChatServer, logo_path, look
-    from .dock import Docker, register_rule
+    from .dock import BUTTON_TITLE, Docker, register_button_rule, register_rule
 
     try:
         scheme = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
@@ -43,12 +47,57 @@ def main(argv: list[str] | None = None) -> int:
 
     app = Gtk.Application(application_id="io.github.meivenn.craftclaude",
                           flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
-    st: dict = {"win": None, "server": None, "docker": None}
+    st: dict = {"win": None, "server": None, "docker": None, "button": None}
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def build_button(size: int):
+        """A small round borderless window; clicking it toggles the panel."""
+        btn = Gtk.Window(title=BUTTON_TITLE)
+        btn.set_decorated(False)
+        btn.set_resizable(False)
+        btn.set_default_size(size, size)
+        btn.set_skip_taskbar_hint(True)
+        btn.set_accept_focus(False)
+        visual = btn.get_screen().get_rgba_visual()
+        if visual is not None:
+            btn.set_visual(visual)
+            btn.set_app_paintable(True)
+        css = Gtk.CssProvider()
+        css.load_from_data(b"window.craft-claude-button { background-color: transparent; }")
+        btn.get_style_context().add_class("craft-claude-button")
+        btn.get_style_context().add_provider(css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        scale = max(2, btn.get_scale_factor())   # draw sharp on fractional scaling
+        pb = GdkPixbuf.Pixbuf.new_from_file_at_size(os.path.join(root, "icons", "button.svg"),
+                                                    size * scale, size * scale)
+        image = Gtk.Image.new_from_surface(Gdk.cairo_surface_create_from_pixbuf(pb, scale, None))
+        box = Gtk.EventBox()
+        box.set_visible_window(False)
+        box.add(image)
+        box.set_tooltip_text("Claude panel")
+        box.connect("button-release-event", lambda *a: (toggle(), True)[1])
+        btn.add(box)
+        return btn
+
+    def set_button(show: bool):   # from the docking thread
+        def run():
+            btn = st["button"]
+            if btn is None:
+                return False
+            if show:
+                register_button_rule(int(core.config()["button_size"]))
+                btn.show_all()
+            else:
+                btn.hide()
+            return False
+        GLib.idle_add(run)
 
     def build():
         server = st["server"] = ChatServer()
-        docker = st["docker"] = Docker(os.getpid(), on_anchor=lambda c: setattr(server.state, "anchor", c))
         cfg = core.config()
+        if cfg.get("button", True):
+            st["button"] = build_button(int(cfg["button_size"]))
+        docker = st["docker"] = Docker(os.getpid(), on_anchor=lambda c: setattr(server.state, "anchor", c),
+                                       on_button=set_button if st["button"] is not None else None)
         win = Gtk.ApplicationWindow(application=app, title=look(cfg)["name"])
         win.set_default_size(int(cfg["panel_width"]), 800)
         icon = logo_path(cfg.get("window") or {})[0]
@@ -91,6 +140,12 @@ def main(argv: list[str] | None = None) -> int:
         st["docker"].hide()
         st["win"].hide()
 
+    def toggle():
+        if st["win"].get_visible():
+            hide()
+        else:
+            show()
+
     def quit_():
         st["docker"].hide()
         st["server"].close()
@@ -105,12 +160,14 @@ def main(argv: list[str] | None = None) -> int:
             app.hold()   # keep running while the window is hidden
         if cmd == "quit":
             quit_()
+        elif cmd == "daemon":
+            pass                     # running is all it asks for
         elif cmd == "hide":
             hide()
-        elif cmd == "show" or first or not st["win"].get_visible():
+        elif cmd == "show":
             show()
         else:
-            hide()
+            toggle()
         return 0
 
     app.connect("command-line", on_command_line)
