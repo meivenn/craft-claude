@@ -10,11 +10,6 @@ streamed answers.
 > Unofficial community project. Not affiliated with or endorsed by Anthropic or
 > the makers of the ArtCraft apps.
 
-> **Not included:** the `craft-mcp` launcher (and `photocraft-control`) that the panel
-> runs from `~/.local/bin`. Without a `craft-mcp <app>` command that starts an app's
-> MCP server over stdio, the panel can chat but not read or edit documents. Set your
-> own with `mcp_command` (see Settings). Menu entries are also set up by hand.
-
 The craft apps have no plugin system, so the panel is its own window. A small round
 Claude button floats near the top-right corner of the craft window you're in; click
 it (or press the key below) to show or hide the panel, docked to the right of that
@@ -26,9 +21,12 @@ window. The panel follows you when you switch to another craft app.
   `ai.storyteller.<app>` (from `hyprctl clients`, so it stays right while the panel
   itself has focus).
 - **Which tools:** Claude gets only that app's MCP server, through
-  `~/.local/bin/craft-mcp <app>`. That script attaches to the running app when its
+  `bin/craft-mcp <app>`. That script attaches to the running app when its
   control port is open (live: changes appear in the window) and otherwise starts
-  a headless session limited to your home folder. PdfCraft is always headless.
+  a headless session. PdfCraft is always headless.
+- **Which files:** headless DeckCraft, WordCraft, PhotoCraft and PdfCraft can only
+  read and write under your home folder. GridCraft and LightCraft have no such limit,
+  and neither does an app Claude drives live.
 - **Header:** app, document name and where you are (for example "DeckCraft ·
   Presentation1 · Live · Slide 2 of 3"). The panel asks the app's own MCP server:
   `inspect_document` (DeckCraft), `list_documents` (WordCraft),
@@ -65,15 +63,32 @@ window. The panel follows you when you switch to another craft app.
 ## Install
 
 Needs Python 3 with PyGObject, GTK 3 and WebKit2GTK 4.1 (`python-gobject`,
-`webkit2gtk-4.1`), the `claude` CLI, and the craft apps with `craft-mcp`.
+`webkit2gtk-4.1`), bash, the `claude` CLI, and the craft apps with their `<app>-cli`
+commands. Clone the repo, for example to `~/craft-claude`; `bin/craft-mcp` and
+`bin/photocraft-control` run from there.
 
-Start the apps from their menu entries in `~/.local/share/applications`. Each entry
-runs `craft-claude launch <the app's command>`, which starts the panel in the
-background (button only) and then the app. The entries also open the control ports
-(DeckCraft 7990, WordCraft 7991, GridCraft 7992, PhotoCraft 7993, LightCraft 7980);
-without those Claude works headless. PhotoCraft's entry runs
-`~/.local/bin/photocraft-control`, which also sets up its control token (see Known
-limits).
+### Menu entries
+
+Set these up by hand. Copy each app's entry, then change its `Exec` line (use your own
+home folder; menu entries don't understand `~`):
+
+```bash
+mkdir -p ~/.local/share/applications
+cp /usr/share/applications/ai.storyteller.*craft.desktop ~/.local/share/applications/
+```
+
+| app | `Exec=/home/YOU/craft-claude/craft-claude launch` followed by |
+| --- | --- |
+| DeckCraft | `deckcraft --control 7990 %F` |
+| WordCraft | `wordcraft --control 7991 %F` |
+| GridCraft | `env GRIDCRAFT_CONTROL_PORT=7992 gridcraft %F` |
+| PhotoCraft | `/home/YOU/craft-claude/bin/photocraft-control %F` |
+| LightCraft | `lightcraft --control 7980 %F` |
+| PdfCraft | `pdfcraft %U` |
+
+`launch` starts the panel in the background (button only) and then the app. The other
+parts open the control ports; without those Claude works headless. `photocraft-control`
+also sets up PhotoCraft's control token (see Known limits).
 
 ### Keybinding (Hyprland Lua config)
 
@@ -143,7 +158,7 @@ You can also edit the file by hand. Everything is optional:
   "button_size": 34,
   "button_offset": [12, 40],
   "history": true,
-  "mcp_command": "~/.local/bin/craft-mcp",
+  "mcp_command": "~/craft-claude/bin/craft-mcp",
   "timeout": 600,
   "max_doc_chars": 60000,
   "window": {
@@ -166,7 +181,7 @@ The `window` keys are the same as in Claude for LibreOffice. The log is in
 ## Known limits
 
 - **PhotoCraft live** needs a control token as well as the port. The menu entry starts
-  PhotoCraft through `~/.local/bin/photocraft-control`, which passes
+  PhotoCraft through `bin/photocraft-control`, which passes
   `--control-token-file $XDG_RUNTIME_DIR/photocraft/control-7993.token`. PhotoCraft
   creates that file, in a folder only you can read. `craft-mcp photocraft` passes the
   same file to the bridge. A PhotoCraft started some other way (no token file) is

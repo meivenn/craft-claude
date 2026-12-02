@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# MCP server for one of the craft apps, for Claude Code:  craft-mcp <app>
+#
+# If the app is running with its control port open (see the ports below), Claude
+# drives that open window; otherwise it gets a headless session. Which one is
+# decided when Claude starts.
+#
+# Files: headless DeckCraft, WordCraft, PhotoCraft and PdfCraft may only read and
+# write under your home folder. GridCraft and LightCraft have no such limit, and
+# neither does an open app.
+#
+# Ports (the menu entries in ~/.local/share/applications start the apps with them):
+#   deckcraft 7990   wordcraft 7991   gridcraft 7992   photocraft 7993   lightcraft 7980
+#   pdfcraft: headless only (its MCP server can't attach to the app)
+#   photocraft also needs its control token: the menu entry starts it through
+#   photocraft-control, which keeps the token in $XDG_RUNTIME_DIR/photocraft/
+
+app="${1:-}"
+
+# bash only: plain sh may have no /dev/tcp
+port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+roots=(--automation-read-root "$HOME" --automation-write-root "$HOME")
+port="" live=() headless=()
+
+case "$app" in
+    deckcraft)  port=7990; live=(--connect "$port");            headless=("${roots[@]}") ;;
+    wordcraft)  port=7991; live=(--connect "127.0.0.1:$port");  headless=("${roots[@]}") ;;
+    gridcraft)  port=7992; live=(--connect "$port") ;;
+    photocraft) port=7993; token="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/photocraft/control-$port.token"
+                live=(--bridge "127.0.0.1:$port" --control-token-file "$token"); headless=("${roots[@]}")
+                # started some other way (no token file we know of): its bridge would refuse us
+                [ -f "$token" ] || port="" ;;
+    lightcraft) port=7980; live=(--connect "127.0.0.1:$port") ;;
+    pdfcraft)   headless=("${roots[@]}") ;;
+    *) echo "usage: craft-mcp deckcraft|wordcraft|gridcraft|photocraft|lightcraft|pdfcraft" >&2; exit 2 ;;
+esac
+
+if [ -n "$port" ] && port_open "$port"; then
+    exec "$app-cli" mcp "${live[@]}"
+fi
+exec "$app-cli" mcp "${headless[@]}"

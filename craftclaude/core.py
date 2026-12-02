@@ -16,10 +16,11 @@ from typing import Callable
 HOME = os.path.expanduser("~")
 CONFIG_PATH = os.path.join(HOME, ".config", "craft-claude", "config.json")
 LOG_PATH = os.path.join(HOME, ".cache", "craft-claude", "log.txt")
+BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin")
 DEFAULTS: dict = {
     "claude": None,                    # path to the claude CLI (auto-detected)
     "model": None,                     # e.g. "claude-sonnet-5-5" for faster answers
-    "mcp_command": "~/.local/bin/craft-mcp",  # run as: <mcp_command> <app>
+    "mcp_command": os.path.join(BIN, "craft-mcp"),  # run as: <mcp_command> <app>
     "timeout": 600,
     "max_doc_chars": 60000,
     "panel_width": 420,                # logical pixels

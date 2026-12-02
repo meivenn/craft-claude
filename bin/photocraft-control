@@ -1,0 +1,7 @@
+#!/bin/sh
+# Start PhotoCraft with its control port (7993) and a control token file, so
+# `craft-mcp photocraft` can attach to the open window. PhotoCraft creates the
+# token file when it's missing; the folder is private to you (mode 700).
+dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/photocraft"
+mkdir -p -m 700 "$dir"
+exec photocraft --control 7993 --control-token-file "$dir/control-7993.token" "$@"
