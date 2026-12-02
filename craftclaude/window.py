@@ -76,6 +76,8 @@ def main(argv: list[str] | None = None) -> int:
         box.set_tooltip_text("Claude panel")
         box.connect("button-release-event", lambda *a: (clicked(), True)[1])
         btn.add(box)
+        # it isn't something to close: ignore close requests (killactive, Alt+F4…)
+        btn.connect("delete-event", lambda *a: True)
         return btn
 
     def set_button(show: bool):   # from the docking thread

@@ -344,6 +344,9 @@ class Docker:
                     while b"\n" in buf:
                         line, buf = buf.split(b"\n", 1)
                         ev, _, data = line.partition(b">>")
+                        if ev == b"configreloaded":
+                            self._reregister()
+                            continue
                         if ev in (b"activewindowv2", b"closewindow", b"movewindowv2", b"changefloatingmode",
                                   b"fullscreen", b"workspacev2", b"openwindow"):
                             addr = "0x" + data.split(b",", 1)[0].decode(errors="replace").removeprefix("0x")
@@ -356,6 +359,14 @@ class Docker:
             except OSError:
                 pass
             time.sleep(2)
+
+    def _reregister(self) -> None:
+        """A config reload drops runtime window rules: add ours back."""
+        cfg = self.cfg_fn()
+        if self.visible:
+            register_rule(int(cfg["panel_width"]))
+        if self.on_button:
+            register_button_rule(int(cfg["button_size"]))
 
     def _poll(self) -> None:
         while True:

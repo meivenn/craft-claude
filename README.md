@@ -46,7 +46,8 @@ window. The panel follows you when you switch to another craft app.
 - **Button:** a borderless 34 px window (same class, title `craft-claude-floating-button`)
   that never takes focus. It sits 12 px in from the app's right edge and 40 px down,
   moves to the panel's left edge while the panel covers that corner, and hides when
-  no craft app is open or the app is fullscreen.
+  no craft app is open or the app is fullscreen. It ignores close requests
+  (killactive, Alt+F4); `craft-claude quit` or `"button": false` removes it.
 
 ## Install
 
@@ -63,18 +64,19 @@ limits).
 
 ### Keybinding (Hyprland Lua config)
 
-Add this to `~/.config/hypr/edit_here/source/keybinds.lua` (SUPER + CTRL + C was free
-when this was written; pick any free key):
+This is in `~/.config/hypr/edit_here/source/keybinds.lua` (Ctrl + Alt + Space):
 
 ```lua
-hl.bind("SUPER + CTRL + C",
+hl.bind(
+    "CTRL + ALT + SPACE",
     hl.dsp.exec_cmd(os.getenv("HOME") .. "/craft-claude/craft-claude toggle"),
-    { description = "Claude panel for the craft apps" })
+    { description = "Claude panel for the craft apps" }
+)
 ```
 
 Optional: the panel adds a runtime window rule every time it opens, so it maps as
 floating instead of tiling for a moment first. That rule is lost when the config
-reloads and comes back on the next show. To make it permanent, add this to
+reloads and is added back straight away. To make it permanent, add this to
 `window_rules.lua`:
 
 ```lua
