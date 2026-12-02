@@ -43,7 +43,7 @@ window. The panel follows you when you switch to another craft app.
     can't be narrowed reliably, and the panel never changes your layout.
   - It follows focus to other craft apps, on any workspace, through Hyprland's event
     socket, and re-docks when the app moves or resizes.
-- **Button:** a borderless 34 px window (same class, title `craft-claude-button`)
+- **Button:** a borderless 34 px window (same class, title `craft-claude-floating-button`)
   that never takes focus. It sits 12 px in from the app's right edge and 40 px down,
   moves to the panel's left edge while the panel covers that corner, and hides when
   no craft app is open or the app is fullscreen.

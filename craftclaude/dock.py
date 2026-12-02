@@ -23,7 +23,7 @@ from typing import Callable
 from . import apps, core
 
 PANEL_CLASS = "craft-claude"
-BUTTON_TITLE = "craft-claude-button"   # the floating button: same class, its own title
+BUTTON_TITLE = "craft-claude-floating-button"   # the floating button: same class, its own title
 
 
 @dataclass(frozen=True)
@@ -115,10 +115,13 @@ def register_button_rule(size: int) -> None:
     no_focus: Hyprland leaves no_focus windows out when it looks for the window
     under the pointer, so clicks would go through to the app. no_follow_mouse
     instead keeps it from taking focus when the pointer only passes over it.
-    The handle is kept in a Lua global so a re-register replaces the old rule.
+    The handle is kept in a Lua global so a re-register replaces the old rule
+    (a second rule with the same name doesn't replace the first; that's also why
+    the title changed from "craft-claude-button", whose old no_focus rule lives
+    on in Hyprland until the config reloads).
     Registered after the panel's rule so its size wins."""
     _eval('if _G.craft_claude_button_rule then _G.craft_claude_button_rule:set_enabled(false) end; '
-          '_G.craft_claude_button_rule = hl.window_rule({ name = "craft-claude-button", '
+          '_G.craft_claude_button_rule = hl.window_rule({ name = "craft-claude-floating-button", '
           f'match = {{ class = "^(craft-claude)$", title = "^({BUTTON_TITLE})$" }}, '
           f'float = true, size = "{int(size)} {int(size)}", no_follow_mouse = true, border_size = 0, '
           'no_shadow = true, no_blur = true, rounding = 0, decorate = false, no_anim = true })')

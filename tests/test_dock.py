@@ -89,7 +89,7 @@ class ButtonTest(unittest.TestCase):
         from craftclaude.dock import button_steps
         target = helpers.client("ai.storyteller.deckcraft", ws=3)
         r = Rect(954, 40, 34, 34)
-        btn = helpers.client("craft-claude", title="craft-claude-button", addr="0xb", ws=3,
+        btn = helpers.client("craft-claude", title="craft-claude-floating-button", addr="0xb", ws=3,
                              floating=True, at=(954, 40), size=(34, 34))
         self.assertEqual(button_steps(btn, target, r), [])
         raised = button_steps(btn, target, r, raise_it=True)
@@ -105,7 +105,7 @@ class ButtonTest(unittest.TestCase):
     def test_panel_and_button_are_told_apart(self):
         from craftclaude.dock import Docker
         d = Docker(100, on_anchor=lambda c: None)
-        cs = [helpers.client("craft-claude", title="craft-claude-button", addr="0xb"),
+        cs = [helpers.client("craft-claude", title="craft-claude-floating-button", addr="0xb"),
               helpers.client("craft-claude", title="Claude", addr="0xp"),
               helpers.client("craft-claude", title="Claude", addr="0xo", pid=999)]
         self.assertEqual(d.panel_client(cs)["address"], "0xp")
