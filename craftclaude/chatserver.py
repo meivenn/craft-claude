@@ -138,7 +138,31 @@ class ChatState:
         self.answering_app: str | None = None
         self.pending: dict[str, dict] = {}
         self.always: dict[str, set[str]] = {}
-        self.anchor: dict | None = None   # set by the dock: the craft window the panel sits beside
+        self._anchor: dict | None = None  # set by the dock: the craft window the panel sits beside
+        self.anchor_version = 0            # bumped when that window (or its title) changes
+        self.anchor_cond = threading.Condition()
+
+    @property
+    def anchor(self) -> dict | None:
+        return self._anchor
+
+    @anchor.setter
+    def anchor(self, c: dict | None) -> None:
+        def key(x):
+            return ((x or {}).get("address"), (x or {}).get("title"))
+        with self.anchor_cond:
+            changed = key(c) != key(self._anchor)
+            self._anchor = c
+            if changed:
+                self.anchor_version += 1
+                self.anchor_cond.notify_all()
+
+    def wait_anchor(self, version: int, timeout: float = 25) -> int:
+        """Block until the docked window differs from `version` (or timeout): the
+        page long-polls this so it switches apps as soon as you do."""
+        with self.anchor_cond:
+            self.anchor_cond.wait_for(lambda: self.anchor_version != version, timeout)
+            return self.anchor_version
 
     def default_target(self):
         c = self.anchor or apps.focused_craft()
@@ -151,11 +175,13 @@ class ChatState:
             p["decision"] = decision
             p["event"].set()
 
-    def summary(self) -> dict:
+    def summary(self, fast: bool = False) -> dict:
+        """The header. fast: don't wait for the app's MCP server (use what's cached,
+        else just the window title), so an app switch shows at once."""
         app, client = self.target_fn()
         if app is None:
             return {"app": None, "kind": None, "title": "", "line": "Open a craft app (DeckCraft, WordCraft, …)"}
-        info = self.inspector.inspect(app)
+        info = (self.inspector.peek(app) or {"live": apps.is_live(app)}) if fast else self.inspector.inspect(app)
         title = info.get("title") or apps.title_doc((client or {}).get("title", ""), app)
         mode_note = "Live" if info.get("live") else "Headless"
         if info.get("error"):
@@ -214,11 +240,19 @@ def make_handler(state: ChatState, token: str, port_box: dict):
             if url.path == "/logo":
                 w = core.config().get("window") or {}
                 return self._file(logo_path(w, q.get("state", [""])[0] == "thinking")[0])
+            if url.path == "/api/wait":
+                if not self._token_ok():
+                    return self._send(403, b"forbidden", "text/plain")
+                try:
+                    v = int(q.get("v", ["-1"])[0])
+                except ValueError:
+                    v = -1
+                return self._json({"v": state.wait_anchor(v)})
             if url.path == "/api/state":
                 if not self._token_ok():
                     return self._send(403, b"forbidden", "text/plain")
                 try:
-                    doc = state.summary()
+                    doc = state.summary(fast=q.get("fast", [""])[0] == "1")
                 except Exception as e:
                     core.log("summary: " + traceback.format_exc())
                     doc = {"app": None, "kind": None, "title": "", "line": str(e)}

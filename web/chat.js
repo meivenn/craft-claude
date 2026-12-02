@@ -94,9 +94,9 @@ function applyLook(look) {
   if (["spin", "pulse", "none"].includes(look.thinking_animation)) thinkingAnim = look.thinking_animation;
 }
 
-async function refreshState() {
+async function refreshState(fast) {
   try {
-    const s = await api("/api/state");
+    const s = await api(fast ? "/api/state?fast=1" : "/api/state");
     applyLook(s.look);
     if (!modeKnown && s.mode) { modeKnown = true; showMode(s.mode); }
     const d = s.doc;
@@ -492,5 +492,21 @@ $("new").addEventListener("click", async () => {
 showMode(mode);
 refreshState().then(() => { if (!currentApp) { threadFor("none").el.hidden = false; renderSuggestions(); } });
 stateTimer = setInterval(() => { if (!document.hidden && !busy) refreshState(); }, 2000);
+// Switch as soon as the panel moves to another app or window: the server answers
+// /api/wait when that happens. Show the quick header first, then the full one.
+(async function watchAnchor() {
+  let v = -1;
+  for (;;) {
+    try {
+      const r = await api(`/api/wait?v=${v}`);
+      if (r.v !== v) {
+        v = r.v;
+        if (!busy) { await refreshState(true); refreshState(); }
+      }
+    } catch (e) {
+      await new Promise((ok) => setTimeout(ok, 2000));
+    }
+  }
+})();
 updateSend();
 input.focus();

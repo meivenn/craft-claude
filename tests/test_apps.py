@@ -116,6 +116,12 @@ class InspectorTest(unittest.TestCase):
         self.assertEqual((info["title"], info["line"]), ("Deck", "Slide 1 of 1"))
         ins.inspect(apps.APPS["deckcraft"])                 # cached
         self.assertEqual(fc.calls, ["inspect_document"])
+        class NotNow(FakeClient):
+            def call(self, name, args=None, timeout=None):
+                raise RuntimeError("command `document.inspect` is not available right now: no presentation open")
+        ins3 = self.make(NotNow())
+        info = ins3.inspect(apps.APPS["deckcraft"])
+        self.assertEqual((info.get("line"), info.get("error")), ("No presentation open", None))
         ins2 = self.make(FakeClient(result={}), live=False)
         self.assertEqual(ins2.inspect(apps.APPS["deckcraft"]), {"live": False})
         self.assertEqual(ins2.inspect(apps.APPS["pdfcraft"]), {"live": False})

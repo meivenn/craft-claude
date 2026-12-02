@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +25,9 @@ class FakeInspector:
     def inspect(self, app, max_age=1.5):
         return {"live": self.live, "title": "Deck", "line": "Slide 2 of 3", "detail": "Slide 2 of 3",
                 "raw": {"slides": [1, 2, 3]}, "path": None}
+
+    def peek(self, app, max_age=30):
+        return None
 
     def read_only_tools(self, app):
         return ["inspect_document", "go_to_slide"]
@@ -132,6 +136,27 @@ class State(unittest.TestCase):
         self.assertEqual(s["doc"]["title"], "Deck")
         self.assertEqual(s["doc"]["line"], "Live · Slide 2 of 3")
         self.assertEqual(s["mode"], "ask")
+
+    def test_fast_state_skips_the_app(self):
+        srv = make()
+        self.addCleanup(srv.close)
+        srv.state.inspector.inspect = None          # must not be called
+        with mock.patch.object(chatserver.apps, "is_live", lambda app: False):
+            s = json.loads(call(srv, "/api/state?fast=1")[1])
+        self.assertEqual((s["doc"]["app"], s["doc"]["line"]), ("deckcraft", "Headless"))
+
+    def test_wait_returns_when_the_docked_window_changes(self):
+        srv = make()
+        self.addCleanup(srv.close)
+        v = json.loads(call(srv, "/api/wait?v=-1")[1])["v"]      # current version, at once
+        threading.Timer(0.2, lambda: setattr(srv.state, "anchor", {"address": "0x2", "title": "B"})).start()
+        t0 = time.monotonic()
+        v2 = json.loads(call(srv, f"/api/wait?v={v}")[1])["v"]
+        self.assertNotEqual(v2, v)
+        self.assertLess(time.monotonic() - t0, 2)
+        srv.state.anchor = {"address": "0x2", "title": "B", "focusHistoryID": 3}   # same window: no bump
+        self.assertEqual(srv.state.anchor_version, v2)
+        self.assertEqual(srv.state.wait_anchor(v2, timeout=0.05), v2)
 
     def test_no_app(self):
         state = chatserver.ChatState(target_fn=lambda: (None, None), inspector=FakeInspector(), run=FakeRun())

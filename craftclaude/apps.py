@@ -78,11 +78,41 @@ def app_for_class(cls: str) -> App | None:
 # --------------------------------------------------------------------------
 
 
-def hyprctl_json(what: str):
+def hypr_socket_path() -> str | None:
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    run = os.environ.get("XDG_RUNTIME_DIR")
+    return os.path.join(run, "hypr", sig, ".socket.sock") if sig and run else None
+
+
+def hypr_request(cmd: str, timeout: float = 3) -> str | None:
+    """One request on Hyprland's control socket (what hyprctl does, without
+    starting a process). None when the socket can't be reached."""
+    path = hypr_socket_path()
+    if not path:
+        return None
     try:
-        out = subprocess.run(["hyprctl", what, "-j"], capture_output=True, text=True, timeout=3).stdout
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(timeout)
+            s.connect(path)
+            s.sendall(cmd.encode())
+            out = b""
+            while chunk := s.recv(65536):
+                out += chunk
+        return out.decode(errors="replace")
+    except OSError:
+        return None
+
+
+def hyprctl_json(what: str):
+    out = hypr_request(f"j/{what}")
+    if out is None:
+        try:
+            out = subprocess.run(["hyprctl", what, "-j"], capture_output=True, text=True, timeout=3).stdout
+        except Exception:
+            return None
+    try:
         return json.loads(out) if out.strip() else None
-    except Exception:
+    except ValueError:
         return None
 
 
@@ -93,10 +123,16 @@ def craft_clients(clients: list | None = None) -> list[dict]:
     return sorted(out, key=lambda c: c.get("focusHistoryID", 1 << 30))
 
 
-def focused_craft(clients: list | None = None) -> dict | None:
+def focused_craft(clients: list | None = None, hint: str | None = None) -> dict | None:
     """The craft window the user is working in: the focused one, or (when the
-    panel itself has focus) the most recently focused one."""
+    panel itself has focus) the most recently focused one. `hint` is the address
+    from the last activewindow event: right after a switch, Hyprland's focus
+    order in `clients` can still be the old one."""
     cs = craft_clients(clients)
+    if hint:
+        for c in cs:
+            if c.get("address") == hint:
+                return c
     return cs[0] if cs else None
 
 
@@ -229,6 +265,9 @@ class _Conn:
     tools: list = field(default_factory=list)
 
 
+NOT_NOW = re.compile(r"not available right now:\s*(.+)$", re.S)
+
+
 class Inspector:
     """Keeps an MCP client per app (restarted when the app goes live/headless)."""
 
@@ -269,6 +308,11 @@ class Inspector:
         names += [n for n in NAVIGATION_TOOLS.get(app.key, ()) if not present or n in present]
         return sorted(set(names))
 
+    def peek(self, app: App, max_age: float = 30) -> dict | None:
+        """The last summary for `app` if it's recent, without asking the app."""
+        hit = self.cache.get(app.key)
+        return hit[1] if hit and time.monotonic() - hit[0] < max_age else None
+
     def inspect(self, app: App, max_age: float = 1.5) -> dict:
         """The header summary for `app` (cached briefly). Only live apps are
         asked: a headless server knows nothing about the open window."""
@@ -285,7 +329,11 @@ class Inspector:
                 out["raw"] = data
                 out.update(summarize(app.key, data))   # may narrow "raw" to the useful part
             except Exception as e:
-                out["error"] = str(e)
+                m = NOT_NOW.search(str(e))
+                if m:      # e.g. DeckCraft's start screen: "no presentation open"
+                    out["line"] = m.group(1).strip().rstrip(".").capitalize()
+                else:
+                    out["error"] = str(e)
         # after an error, wait a while before starting the MCP server again
         self.cache[app.key] = (now + (8 if "error" in out else 0), out)
         return out

@@ -85,8 +85,11 @@ def rect_of(client: dict) -> Rect:
 def dispatch(expr: str) -> str:
     """Run one Lua dispatcher, e.g. 'hl.dsp.window.float({action="enable"})'."""
     try:
-        r = subprocess.run(["hyprctl", "dispatch", expr], capture_output=True, text=True, timeout=3)
-        out = (r.stdout + r.stderr).strip()
+        out = apps.hypr_request(f"dispatch {expr}")
+        if out is None:
+            r = subprocess.run(["hyprctl", "dispatch", expr], capture_output=True, text=True, timeout=3)
+            out = r.stdout + r.stderr
+        out = out.strip()
         if out != "ok":
             core.log(f"dispatch {expr}: {out}")
         return out
@@ -209,6 +212,7 @@ class Docker:
         self.on_button = on_button          # None: no floating button
         self.button_shown = False
         self._raise = True
+        self._hint: str | None = None      # window address from the last activewindow event
         self.visible = False
         self.anchor: dict | None = None
         self.narrowed: dict[str, tuple[int, int, int]] = {}  # app address -> (narrowed w, original w, original x)
@@ -229,7 +233,7 @@ class Docker:
 
     def focus_app(self) -> None:
         """Give focus back to the craft app (after a click on the button hid the panel)."""
-        target = apps.focused_craft(self.clients())
+        target = apps.focused_craft(self.clients(), self._hint)
         if target:
             dispatch(f"hl.dsp.focus({{ window = {win(target['address'])} }})")
 
@@ -249,7 +253,7 @@ class Docker:
             if not self.visible and not self.on_button:
                 return
             clients = self.clients() if clients is None else clients
-            target = apps.focused_craft(clients)
+            target = apps.focused_craft(clients, self._hint)
             if target is None or target.get("fullscreen"):
                 self._button(False)
             else:
@@ -339,11 +343,15 @@ class Docker:
                     buf += chunk
                     while b"\n" in buf:
                         line, buf = buf.split(b"\n", 1)
-                        ev = line.split(b">>", 1)[0]
+                        ev, _, data = line.partition(b">>")
                         if ev in (b"activewindowv2", b"closewindow", b"movewindowv2", b"changefloatingmode",
                                   b"fullscreen", b"workspacev2", b"openwindow"):
+                            addr = "0x" + data.split(b",", 1)[0].decode(errors="replace").removeprefix("0x")
                             if ev == b"activewindowv2":
+                                self._hint = addr
                                 self._raise = True   # a click may have raised the app over the button
+                            elif ev == b"closewindow" and addr == self._hint:
+                                self._hint = None
                             self._wake.set()
             except OSError:
                 pass
@@ -351,10 +359,20 @@ class Docker:
 
     def _poll(self) -> None:
         while True:
-            self._wake.wait(0.8 if self.visible else 2.0)
+            woke = self._wake.wait(0.8 if self.visible else 2.0)
             self._wake.clear()
-            if self.visible or self.on_button:
-                try:
-                    self.dock()
-                except Exception as e:
-                    core.log(f"dock: {e}")
+            self._run()
+            if woke:
+                # Hyprland can still be settling right after an event (focus order,
+                # a closing window still listed): look again a few times, quickly.
+                for delay in (0.05, 0.15, 0.4):
+                    if self._wake.wait(delay):
+                        break            # a newer event: the outer loop takes it
+                    self._run()
+
+    def _run(self) -> None:
+        if self.visible or self.on_button:
+            try:
+                self.dock()
+            except Exception as e:
+                core.log(f"dock: {e}")
